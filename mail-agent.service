@@ -1,0 +1,10 @@
+[Unit]
+Description=Mail.ru background mail assistant
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /opt/mail-agent/mail_agent.py run
+TimeoutStartSec=300
+Nice=10

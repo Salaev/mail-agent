@@ -1,0 +1,18 @@
+# секреты и локальные данные
+config.json
+config.*.json
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+.env
+
+# python / node
+__pycache__/
+*.pyc
+node_modules/
+
+# логи и временные файлы
+*.log
+*.tmp
+.DS_Store

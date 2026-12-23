@@ -1,0 +1,23 @@
+services:
+  mail-agent:
+    build: .
+    image: mail-agent:local
+    container_name: mail-agent
+    restart: unless-stopped
+    environment:
+      TZ: Europe/Moscow
+    volumes:
+      # конфиг с секретами остаётся на хосте, внутрь — только чтение
+      - /etc/mail-agent:/etc/mail-agent:ro
+      # БД (SQLite) живёт в именованном томе, переживает пересборку/пересоздание контейнера
+      - mail-agent-data:/var/lib/mail-agent
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "2"
+
+volumes:
+  mail-agent-data:
+    external: true
+    name: mail-agent-data

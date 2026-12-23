@@ -1,0 +1,11 @@
+[Unit]
+Description=Run mail-agent every 60 minutes
+
+[Timer]
+OnCalendar=hourly
+Persistent=true
+RandomizedDelaySec=60
+Unit=mail-agent.service
+
+[Install]
+WantedBy=timers.target

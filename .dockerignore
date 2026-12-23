@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+deploy/
+*.md
+config.example.json
+install.sh
+mail-agent.service
+mail-agent.timer
