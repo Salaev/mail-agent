@@ -1,0 +1,87 @@
+@startuml architecture
+!theme plain
+skinparam shadowing false
+skinparam componentStyle rectangle
+
+title mail-agent — архитектура развёртывания (Raspberry Pi + Docker)
+
+actor "Пользователь" as user
+
+cloud "Интернет" {
+  component "IMAP imap.mail.ru:993\n(TLS)" as imap
+  component "Telegram Bot API\n@your_bot" as tg
+  component "DeepSeek API\nhttps://api.deepseek.com" as llm
+}
+
+node "Raspberry Pi <ip-pi>\nDebian 13 · Docker 29 · Docker Compose v5" as pi {
+
+  folder "Хостовые файлы" as hostfs {
+    file "/etc/mail-agent/config.json\n(chmod 600, root)\nсекреты и правила" as cfg
+    file "/opt/mail-agent/\nmail_agent.py · Dockerfile\ndocker-compose.yml" as opt
+    file "systemd: mail-agent.service/.timer\n(отключены — legacy)" as units
+  }
+
+  node "Docker" as docker {
+
+    node "Контейнер mail-agent\npython:3.13-slim · mail-agent:local\nrestart: unless-stopped" as agent {
+      component "mail_agent.py\nENTRYPOINT" as entry
+      component "cmd_loop\nrun раз в час + jitter ≤60 с" as loop
+      component "cmd_run\nодин проход" as run
+      component "IMAP-клиент\nimaplib · modified UTF-7" as imapc
+      component "Классификатор\nclassify_hint (правила)" as rules
+      component "Эфемерные правила\nmatch_ephemeral" as eph
+      component "LLM-классификатор\ncall_llm (DeepSeek)" as llmc
+      component "Хранилище\nSQLite state.db" as db
+      component "Уведомления\ndeliver_pending_alerts" as alerts
+      component "Очистка ephemeral\npurge_ephemeral\n(>7 дней → Корзина)" as purge
+      component "Дайджест\nrender_digest · check_unanswered" as digest
+      component "Telegram\nsend_telegram (sendMessage)" as tgsend
+
+      entry --> loop
+      loop --> run
+      run --> imapc
+      run --> rules
+      run --> eph
+      run --> llmc
+      run --> db
+      run --> alerts
+      run --> digest
+      run --> purge
+      alerts --> tgsend
+      digest --> tgsend
+    }
+
+    node "Контейнер portainer\nportainer/portainer-ce:lts" as portainer {
+      component "Portainer UI\n:9000" as pui
+    }
+
+    node "Home Assistant Supervised\nhassio_* · homeassistant · app_*" as ha {
+      component "Home Assistant\n:8123" as hacore
+    }
+
+    storage "Docker-том mail-agent-data\n→ /var/lib/mail-agent" as vol {
+      file "state.db\nmeta · messages · alerts" as state
+    }
+    storage "Docker-том\nportainer_portainer_data" as pvol
+  }
+}
+
+' --- внешние взаимодействия
+imapc <--> imap : IMAP4 / TLS\nUID SEARCH · FETCH BODY.PEEK\nMOVE · STATUS
+tgsend --> tg : HTTPS sendMessage\n(без getUpdates)
+llmc --> llm : HTTPS POST /chat/completions\nJSON: category · summary\nimportance · needs_reply
+
+' --- монтирования и тома
+cfg -.> agent : bind mount :ro
+vol -.> agent : volume rw
+opt ..> agent : docker build\n(COPY mail_agent.py)
+portainer --> docker : /var/run/docker.sock
+pui --> docker : ps · logs · restart
+pvol -up-> portainer
+
+' --- пользователь
+user --> pui : http://<ip-pi>:9000
+user --> hacore : http://<ip-pi>:8123
+user --> tg : Telegram-клиент
+
+@enduml

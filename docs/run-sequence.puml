@@ -1,0 +1,71 @@
+@startuml run-sequence
+!theme plain
+title mail-agent — один проход cmd_run (раз в час)
+
+participant "cmd_loop\n(Docker CMD)" as sched
+participant "cmd_run\n(один проход)" as run
+participant "IMAP\nimap.mail.ru" as imap
+database "SQLite\nstate.db" as db
+participant "DeepSeek API" as llm
+participant "Telegram Bot API" as tg
+participant "Папки почты\n01_Важное · Вход-выход · Корзина" as folders
+
+loop каждые 60 минут (+ jitter ≤60 с)
+  sched -> run : cmd_run(cfg)
+  run -> run : acquire_lock (.lock, flock)
+  note right of run : занят другим экземпляром —\nпроход пропускается
+  run -> imap : LOGIN + SELECT INBOX\nUIDVALIDITY, UIDNEXT
+
+  alt первый запуск или сменился UIDVALIDITY
+    run -> imap : UID SEARCH SINCE now-14d\nFETCH BODY.PEEK[HEADER]
+    imap --> run : заголовки
+    run -> db : backfill (категория по правилам, notified=1)
+    run -> db : meta: uidvalidity · last_uid=UIDNEXT-1 · last_digest=now
+  end
+
+  run -> imap : UID SEARCH UID last_uid+1:*
+  imap --> run : новые UID
+
+  loop по каждому новому письму
+    run -> imap : FETCH RFC822.SIZE BODY.PEEK[HEADER]\n+ BODY.PEEK[] (≤500 КБ)\nили BODY.PEEK[TEXT]<0.6000>
+    imap --> run : заголовки + текст до 1200 символов
+
+    alt match_ephemeral (moskvenok@mos.ru, «Вход/Выход …»)
+      run -> run : category=ephemeral, importance=1\n(без LLM и уведомлений)
+      run -> folders : UID MOVE → «04_Личное/Детский садик/Вход-выход»
+      run -> db : messages (notified=1)
+    else правила → newsletter
+      run -> db : messages (newsletter, notified=1)
+    else важные / личные / неоднозначные → LLM
+      run -> llm : POST /chat/completions\n{category, summary, needs_reply, importance}
+      llm --> run : JSON
+      alt LLM недоступен или лимит вызовов исчерпан
+        run -> run : fallback_classify (правила)
+      end
+      run -> db : messages (category, summary, importance, needs_reply)
+      opt importance ≥ 4 или category=important\n(и не newsletter/promo/spam)
+        run -> folders : UID MOVE → «01_Важное»
+        run -> db : notified=0 (ожидает уведомления)
+      end
+    end
+  end
+
+  opt есть notified=0 и не тихие часы (23:00–08:00 МСК)
+    run -> db : pending-уведомления (топ-5 за 48 ч)
+    run -> tg : sendMessage (chat_id)
+    run -> db : alerts + notified=1
+  end
+
+  opt наступил слот дайджеста 09:00 / 19:00 МСК (grace 4 ч)\nи last_digest < слота
+    run -> imap : STATUS INBOX и 01_Важное
+    run -> imap : «Отправленные»: SEARCH SINCE\n+ FETCH TO/CC/SUBJECT/DATE
+    run -> run : render_digest: важное за период,\n«ждут ответа», рассылки
+    run -> tg : sendMessage (сводка)
+    run -> db : last_digest = now
+  end
+
+  run -> folders : purge_ephemeral: SELECT папки,\nSEARCH BEFORE now-7d → UID MOVE в «Корзину»
+  run -> db : last_uid = max(uid)
+  run -> run : release_lock
+end
+@enduml
