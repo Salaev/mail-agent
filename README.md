@@ -34,6 +34,17 @@
 | Docker-том `mail-agent-data` → `/var/lib/mail-agent` | SQLite-состояние (UID, письма, уведомления) |
 | `/etc/systemd/system/mail-agent.service`, `mail-agent.timer` | старая установка (отключена, оставлена для отката) |
 
+## Второй ящик (Яндекс)
+
+Агент поддерживает несколько ящиков: для второго запускается ещё один контейнер с тем же образом (`mail-agent:local`), своим конфигом и томом состояния. Особенности конфига для Яндекс.Почты:
+- `imap.host: "imap.yandex.ru"`, `imap.user`, `imap.password` — **пароль приложения** (в Яндекс ID → Безопасность → Пароли приложений; в Почте должен быть включён IMAP);
+- `imap.sent: "Отправленные"`, `imap.trash: "Удаленные"`, `imap.spam: "Спам"`;
+- `imap.separator: "|"` — разделитель иерархии папок в IMAP Яндекса (внутри агента пути категорий вида `03_Финансы и покупки/Заказы` автоматически превращаются в `03_Финансы и покупки|Заказы`);
+- `label: "имя@yandex.ru"` — подпись в заголовке дайджеста, чтобы отличать сводки разных ящиков;
+- `autoroute.self_addresses` и `autoroute.personal_addresses` — свои адреса и близкие для этого ящика.
+
+Пример второго контейнера: `/opt/mail-agent-yandex/docker-compose.yml` (`container_name: mail-agent-yandex`, конфиг `/etc/mail-agent-yandex/config.json` монтируется в `/etc/mail-agent:ro`, том `mail-agent-yandex-data` → `/var/lib/mail-agent`).
+
 ## Docker
 
 ```bash
