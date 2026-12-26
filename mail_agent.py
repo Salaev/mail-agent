@@ -589,6 +589,151 @@ def match_ephemeral(cfg, m):
     return None
 
 
+# ------------------------------------------------------- авторазбор входящих (autoroute)
+
+AR_HUMAN = ["mail.ru", "gmail.com", "yandex.ru", "ya.ru", "list.ru", "bk.ru", "inbox.ru", "icloud.com", "rambler.ru", "me.com", "outlook.com", "live.com", "hotmail.com", "shaw.ca"]
+AR_AUTO_LOCAL = re.compile(
+    r"^(no-?reply|noreply|robot|inform|informant|notice|notify|service|support|info|mailer|mailer-daemon|news|marketing|digest|promo|offers|billing|security|account-security|orders|order|shop|admin|bonus|sales|hr|client|clients|postmaster|sysadmin|donotreply|do_not_reply|do-not-reply|account|accounts|sender|feedback|welcome|hello|help|team|events?|bounce|bounces|post|mail|office|press|partner|contact|contacts|care|noreply-iam|check_email|checkin|wings|eticket|postservice|tickets|ticket|zakaz|zakazonline|sale|kassa|kassaonline|edu|study|school|abon|reg|registration|request|request-|webmaster|profile|secure_payment|reminder|reminder\.online|no_reply|crm|check|reclamat|report|inforeports|recruitment|robot@|store|stored?|billing|welcome|account-update|msonline|notifications?|notify-?|newsletter|support-?agent|help|callcentre|hr-?|job|jobs)([-_.@0-9]|$)",
+    re.I,
+)
+AR_BANK = ["sberbank.ru", "sberbank.com", "sber.ru", "tinkoff.ru", "tbank.ru", "mtsbank.ru", "rosbank.ru", "domclick.ru", "vtb.ru", "sovcombank.ru", "alfabank.ru", "gazprombank.ru", "raiffeisen.ru", "uralsibbank.ru", "psbank.ru", "homecredit.ru", "rshb.ru", "otkritie.com", "mkb.ru", "bspb.ru", "akbars.ru", "pochtabank.ru", "halvacard.ru", "tcsbank.ru", "otpbank.ru", "rencredit.ru", "scoring.ru", "paykeeper.ru", "robokassa.ru", "uniteller.ru", "assist.ru", "rsb.ru", "money.yandex.ru", "testograf.net", "paygateway.ru"]
+AR_WORK_DOMAINS = ["gctc.ru", "mtsbank.ru", "rosbank.ru", "mts.ru", "sberbank.ru", "pm-sv.ru", "incbt.ru", "sea-practice.ru", "sfoc.ru", "partnercmd.ru", "flex.ru", "utlab.ru", "retrius.ru", "scz.ru", "elcat.kg", "rosbank-dom.ru", "vkteam.ru", "gazprombank.ru", "raiffeisen.ru", "alfabank.ru", "vtb.ru", "sovcombank.ru", "tinkoff.ru", "luxoft.com", "ibs.ru", "usetech.ru", "bellintegrator.com", "mis.mts.ru"]
+AR_SHOPS = ["booking.email.ikea.ru", "ikea.com", "mixtech.biz", "audiomania.ru", "mdm-complect.ru", "skdesign.ru", "skdesign.bitrix24.ru", "zapodarkom.ru", "panasonic.ru", "l-rus.ru", "cdek.ru", "mircli.ru", "florist.ru", "vk-mall.ru", "dupenrussia.ru", "megamarket.ru", "happylook.ru", "service-m2.ru", "lavatop.app", "peg-perego.ru", "moon.ru"]
+AR_RECRUITER_DOMAINS = ["hh.ru", "cvrecruitment.ru", "gotoit.team", "gmsservices.ru", "getmatch.ru", "potok.io", "selecty.ru", "kellyservices.ru", "exemter.com", "digitalhr.ru", "digitalleague.ru", "haas-platform.com", "7job.ru", "huntflow.com", "atsearch.ru", "turing.cx", "star-staff.ru", "unity.ru", "kamagames.ru", "bpcbt.com", "skillfactory.ru", "x5.ru", "it-platforma.ru", "inpglobal.com", "it.ecommpay.com", "ecommpay.com", "tsconsulting.com", "solit-clouds.ru", "ibss.ru", "inno.tech", "rabota.ru", "superjob.ru", "career.ru", "talenty.ru", "in-house.ru", "premiumitsolution.com", "softlab.ru", "pecom.ru", "v6services.ru", "it-atlas.ru", "a-tf.cc"]
+AR_RECRUIT_RE = re.compile(r"(ваканс|vacanc|собеседовани|оффер|offer|резюме|тестовое задан|тестирование|интервью|предложение о работе|предложение по работе|предложение от компании|предложение вакансии|от компании|есть проект для|новая команда|день открытых дверей|открытых дверей|хотите присоединиться|школа java|java-?школа|стажёр|стажер|рекрут|hiring|ищем|в поиске|рассматрива|feedback|обратн[а-яё]* связь|приглашени[ея] на (вакансию|тех|собесед|работу)|приглашение в компанию|приглашение к диалогу|приглашаем в команду|присоединиться к команде|анкет[аы] кандидата|заполнени[ея] анкеты|заполните анкету|откликнулись на нашу ваканс|хочу к вам|ваша кандидатура|сообщение от работодателя|первый шаг к новой работе|job\b|позиция в|позиция на|ищем java|ищем разработчика|java dev|java-?разработчик|java team|java tech|team lead|тимлид|tech lead|разработчик java|backend developer|java developer|программист|hr@|отзыв о|опрос по результатам встречи|просим предоставить необходимые данные|анкета vk|приглашение на тех\.?интервью|приглашение на собеседование)", re.I)
+
+
+def _ar_dm(d, lst):
+    return any(d == x or d.endswith("." + x) for x in lst)
+
+
+def autoroute_dest(cfg, m):
+    """Правила авторазбора нового письма в папку-категорию (порт classify_inbox.js)."""
+    ar = cfg.get("autoroute", {}) or {}
+    f = (m.get("sender") or "").lower()
+    d = f.split("@", 1)[1] if "@" in f else ""
+    l = f.split("@", 1)[0] if "@" in f else f
+    s = m.get("subject") or ""
+    human = AR_HUMAN
+    own = (cfg.get("imap", {}) or {}).get("user", "").lower()
+    self_addresses = set(x.lower() for x in (ar.get("self_addresses") or [own]))
+    personal = set(x.lower() for x in (ar.get("personal_addresses") or []))
+    kd = set(x.lower() for x in (ar.get("kindergarten_domains") or []))
+    dacha = set(x.lower() for x in (ar.get("dacha_addresses") or []))
+    human_dom = d in human
+
+    # 1. себе / ToMyself
+    if f in self_addresses:
+        return "05_Документы и чеки/ToMyself"
+    # 2. семья / личная переписка
+    if f in personal:
+        return "04_Личное/Переписка"
+    # 3. садик / школа
+    if d in kd:
+        return "04_Личное/Детский садик"
+    if human_dom and re.search(r"Д/с\b|детский сад|дошкольн|ГКП|о зачислении", s, re.I):
+        return "04_Личное/Детский садик"
+    # 4. СНТ / дача
+    if f in dacha or re.search(r"СНТ|Дружба", s, re.I):
+        return "04_Личное/Дача"
+    # 5. медицина
+    if _ar_dm(d, ["medsigroup.ru", "invitro.ru", "m-e-d-s-i.com", "mosmedzdrav.ru", "medsi.ru", "emias.info"]):
+        return "04_Личное/Медицина"
+    if f == "planb.clinica@mail.ru" or re.search(r"спермограмм|OB_Fetal", s, re.I):
+        return "04_Личное/Медицина"
+    # 6. путешествия
+    if _ar_dm(d, ["booking.com", "travelline-mail.com", "travellinemail.com", "uralairlines.ru", "s7.ru", "amadeus.com", "ostrovok.ru", "hotelbook.su", "tez-tour.com", "luxury-car.gr", "privilegerentacar.com", "sitngo.me", "rzd.ru", "airbnb.com", "airbnb.ru", "emantravel.com", "tzargrad.ru", "kskhouse.ru"]):
+        return "04_Личное/Путешествия"
+    if re.search(r"(бронирован|посадочн|boarding pass|авиабилет)", s, re.I):
+        return "04_Личное/Путешествия"
+    # 7. билеты / досуг
+    if _ar_dm(d, ["intickets.ru", "kinokassa.ru", "kinoplan.ru", "kinopoisk.ru", "ponominalu.ru", "redkassa.ru", "kassir.ru", "afisha.ru", "mts-live.ru", "russpass.ru"]):
+        return "04_Личное/Досуг"
+    if re.search(r"^Билет(ы)? на ", s, re.I):
+        return "04_Личное/Досуг"
+    # 8. машина / страхование авто
+    if _ar_dm(d, ["sberins.ru", "tinsurance.ru", "nsis.ru", "autoins.ru", "autoteka.ru", "favorit-motors.ru", "ivartauto.ru", "bryansk-vw.ru", "autohansa.ru", "autodoc.ru", "zzap.pro", "euro-diski.ru", "starline.ru", "ingos.ru", "reso.ru", "tinkoffinsurance.ru", "rgs.ru"]):
+        if re.search(r"ипотек", s, re.I):
+            return "03_Финансы и покупки/Банки"
+        return "04_Личное/Машина"
+    if re.search(r"ОСАГО|КАСКО|Автозащита|МоёКаско|полис\s*[ХX]|электронный полис", s, re.I):
+        return "04_Личное/Машина"
+    if re.search(r"Hyundai|Mercedes|Volkswagen|Фольксваген|автозапчаст|шиномонтаж", s, re.I):
+        return "04_Личное/Машина"
+    # 9. ЖКХ
+    if _ar_dm(d, ["mosenergosbyt.ru", "mosoblgaz.ru", "mosobleirc.ru", "moek.ru", "rbsgate.com", "rt.ru"]) or re.search(r"mosenergo|mosoblgaz|mosobleirc|moek\.ru|rkc|квартплат|ЕПД|ЖКХ|управляющ|sogaz\.ru", f + " " + s, re.I):
+        return "03_Финансы и покупки/ЖКХ"
+    # 10. госуслуги / налоги / гос-документы
+    if _ar_dm(d, ["gosuslugi.ru", "mos.ru", "nalog.ru", "tax.gov.ru", "nalog.gov.ru", "pfr.gov.ru", "sfr.gov.ru", "mgfoms.ru", "russianhighways.ru", "service-nalog.ru"]):
+        return "05_Документы и чеки/Госуслуги"
+    if re.search(r"(госуслуг|налогов|ФНС|ИНН|СНИЛС|МФЦ|ГИБДД|штраф|прокуратур|заявление|выписк[аи] из)", s, re.I) and (human_dom or re.search(r"gov|mos\.ru|nalog", d, re.I)):
+        return "05_Документы и чеки/Госуслуги"
+    # 11. чеки ОФД
+    if re.search(r"ofd|checkkontur|taxcom|platformaofd|кассовый чек", f + " " + s, re.I):
+        return "05_Документы и чеки/Чеки ОФД"
+    # 13. дизайн квартиры
+    if d == "des-in.ru":
+        return "07_Архив/Дизайн"
+    # 14. ремонт квартиры
+    if _ar_dm(d, ["stilkuhni.com", "itsinterior.ru", "regul-vent.ru", "klimaterik.ru"]):
+        return "04_Личное/Ремонт"
+    if f == "7217549@mail.ru" and re.search(r"Святоозерская", s, re.I):
+        return "04_Личное/Ремонт"
+    if d in ("retrius.ru", "flex.ru", "wbx.mts.ru"):
+        return "02_Работа/Переписка"
+    if d == "skyeng.ru":
+        return "02_Работа/Обучение"
+    if f == "ipoteka@iscons.ru":
+        return "03_Финансы и покупки/Банки"
+    if f == "welcome@e.mail.ru":
+        return "07_Архив/пароли и реги"
+    # 15. конференции/митапы
+    if _ar_dm(d, ["jugru.org", "jokerconf.com", "ontico.ru", "onticolist.ru", "podlodka.io", "devrelconf.ru"]) or re.search(r"JPoint|JokerConf|Joker Conf|\bJUG\b|конференц|митап|meetup|апгрейд билета|Podlodka|DotNext|HolyJS|TeamLead Conf|DevRel", s, re.I):
+        return "02_Работа/Конференции"
+    # 16. обучение / курсы
+    if d == "otus.ru":
+        return "02_Работа/Otus"
+    if d == "suhorukov.com" or (re.search(r"тренинг|курс[ыа]?|онлайн-школ|вебинар", s, re.I) and re.search(r"java|1с|аналитик|программ", s, re.I)):
+        return "02_Работа/Обучение"
+    # 17. вакансии / собеседования / офферы
+    if _ar_dm(d, AR_RECRUITER_DOMAINS):
+        return "02_Работа/Вакансии"
+    if re.search(r"recruit", l, re.I):
+        return "02_Работа/Вакансии"
+    if AR_RECRUIT_RE.search(s) and not re.search(r"нагрузочное тестирование", s, re.I):
+        return "02_Работа/Вакансии"
+    # 18. банки и платежи
+    if _ar_dm(d, AR_BANK):
+        if AR_AUTO_LOCAL.search(l):
+            return "03_Финансы и покупки/Банки"
+        if human_dom:
+            return "04_Личное/Переписка"
+        if re.search(r"(кредит|ипотек|вклад|сч[её]т|выписк|документы приняты|плат[её]ж|страховк|положительном решении|кредитной карт|заявк)", s, re.I):
+            return "03_Финансы и покупки/Банки"
+        return "02_Работа/Переписка"
+    if _ar_dm(d, AR_SHOPS):
+        return "03_Финансы и покупки/Заказы"
+    # 19. заказы / магазины / доставка (не-человеческие домены)
+    if (not human_dom) and re.search(r"(заказ|заказа|доставк|отправлен|принят|выдан|получен|оплачен|готов к выдаче|комплектац|отгружен|курьер|сдэк|cdek|boxberry|pickpoint|5post|регистрац|подтверждение заказа|счёт на оплату|счет на оплату|оплата заказа|ваш заказ|order\b)", s, re.I):
+        return "03_Финансы и покупки/Заказы"
+    # 20. рассылки / соцсети / промо
+    if _ar_dm(d, ["notify.vk.com", "vk.com", "steampowered.com", "mail.instagram.com", "facebookmail.com", "facebook.com", "discover.pinterest.com", "explore.pinterest.com", "pinterest.com", "email.pigeonlab.com", "account.evernote.com", "evernote.com", "github.com", "habr.com", "career.habr.com", "t.me", "telegram.org", "youtube.com", "ok.ru", "linkedin.com", "twitter.com", "x.com", "medium.com", "reddit.com", "tiktok.com", "dzen.ru", "e.mail.ru", "notify.docker.com", "gradle.com", "adbappcontrol.com", "keenetic.com", "rosbank-dom.ru", "bagrocks.ru", "amwine.ru", "gipfel.ru", "tzargrad.ru", "21-school.ru"]):
+        return "06_Рассылки"
+    if re.search(r"^(news|newsletter|mailing|rassylka|club|deals|offers)@", l) or re.search(r"отписаться|рассылка|промокод|скидк|акци[яи]|дайджест|newsletter", s, re.I):
+        return "06_Рассылки"
+    # 21. регистрации / коды / пароли / аккаунты
+    if re.search(r"(код подтвержд|код для|ваш код|провер[о]чный код|код безопасности|подтвержд|verify|verification|password|пароль|восстановлен|сброс|регистрац|регистрация|register|активац|активирован|activation|лицензи|trial|добро пожаловать|welcome|complete your|confirm|подтвердите|new sign in|sign in|безопасност|вход в|вход с|выполнен вход|уч[её]тная запись|your account|account|аккаунт|регистрационная информация|завершение регистрации|ссылка для входа)", s + " " + l, re.I):
+        return "07_Архив/пароли и реги"
+    # 22. личные (человеческие домены, не авто-адреса)
+    if human_dom and not AR_AUTO_LOCAL.search(l):
+        return "04_Личное/Переписка"
+    # 23. рабочая переписка с корпоративных доменов
+    if _ar_dm(d, AR_WORK_DOMAINS) and not AR_AUTO_LOCAL.search(l):
+        return "02_Работа/Переписка"
+    # 24. всё остальное — в архив
+    return "07_Архив/Разное"
+
+
 def fallback_classify(m, hint):
     subj = (m.get("subject") or "")[:400]
     if hint == "candidate":
@@ -1034,6 +1179,36 @@ def purge_ephemeral(cfg, mail, now_utc, dry_run=False):
         pass
 
 
+def purge_spam_folder(cfg, mail, dry_run=False):
+    """Удаляет письма из папки «Спам» (перемещает в «Корзину»)."""
+    ar = cfg.get("autoroute", {}) or {}
+    if not ar.get("purge_spam", True):
+        return
+    im = cfg.get("imap", {}) or {}
+    spam_name = im.get("spam", "Спам")
+    trash = im.get("trash", "Корзина")
+    try:
+        select_folder(mail, spam_name, readonly=dry_run)
+        uids = uid_search(mail, "ALL")
+    except Exception as e:  # noqa: BLE001
+        log("purge_spam: %r" % (e,))
+        uids = []
+    if uids:
+        if dry_run:
+            log("[dry-run] purge_spam: в «%s» %d писем — будут перемещены в «%s»" % (spam_name, len(uids), trash))
+        else:
+            moved = 0
+            for i in range(0, len(uids), 100):
+                chunk = uids[i : i + 100]
+                if imap_move(mail, chunk, trash):
+                    moved += len(chunk)
+            log("purge_spam: из «%s» в «%s» перемещено %d" % (spam_name, trash, moved))
+    try:
+        select_folder(mail, im.get("inbox", "INBOX"), readonly=dry_run)
+    except Exception:
+        pass
+
+
 # ----------------------------------------------------------------------- backfill
 
 def backfill_recent(cfg, con, mail, now_utc, days=14):
@@ -1124,8 +1299,13 @@ def cmd_run(cfg, dry_run=False):
         log("новых писем: %d" % len(uids))
 
         budget = [int((cfg.get("llm", {}) or {}).get("max_calls_per_run", 12))]
+        ar = cfg.get("autoroute", {}) or {}
+        ar_enabled = bool(ar.get("enabled"))
+        ar_delete_news = bool(ar.get("delete_newsletters", True))
+        trash = im.get("trash", "Корзина")
         to_important = []
         eph_moves = []
+        to_route = []
         max_uid = last_uid
         for uid in uids:
             max_uid = max(max_uid, uid)
@@ -1159,12 +1339,31 @@ def cmd_run(cfg, dry_run=False):
             hint = classify_hint(cfg, m["sender"], m["has_unsub"], m["precedence"])
             cls = classify_message(cfg, m, hint, budget)
             important = (cls["category"] == "important" or cls["importance"] >= 4) and cls["category"] not in ("newsletter", "promo", "spam", "ephemeral")
+            route = None
+            if not important:
+                if cls["category"] in ("newsletter", "promo", "spam"):
+                    route = "__TRASH__"
+                    if cls["category"] == "spam":
+                        # защита от ложного спама: письма с «человеческих» доменов не удаляем, а кладём в переписку
+                        _sf = (m.get("sender") or "").lower()
+                        _sd = _sf.split("@", 1)[1] if "@" in _sf else ""
+                        _sl = _sf.split("@", 1)[0] if "@" in _sf else _sf
+                        if _sd in AR_HUMAN and not AR_AUTO_LOCAL.search(_sl):
+                            route = "04_Личное/Переписка"
+                elif ar_enabled:
+                    adest = autoroute_dest(cfg, m)
+                    if adest == "06_Рассылки":
+                        route = "__TRASH__" if ar_delete_news else "06_Рассылки"
+                    else:
+                        route = adest
             if dry_run:
                 flags = []
                 if important:
                     flags.append("УВЕДОМИТЬ")
                     if move_enabled:
                         flags.append("→" + imp_folder)
+                elif route:
+                    flags.append(("УДАЛИТЬ → " + trash) if route == "__TRASH__" else ("→ " + route))
                 log(
                     "[dry-run] uid=%s %s | %s | %s imp=%s reply=%s | %s %s"
                     % (uid, m["sender"], short(m["subject"], 60), cls["category"], cls["importance"], int(bool(cls["needs_reply"])), short(cls["summary"], 90), ("[" + ", ".join(flags) + "]") if flags else "")
@@ -1182,9 +1381,13 @@ def cmd_run(cfg, dry_run=False):
             log("письмо uid=%s %s | %s -> %s imp=%s%s" % (uid, m["sender"], short(m["subject"], 60), cls["category"], cls["importance"], " [важное]" if important else ""))
             if important and move_enabled:
                 to_important.append(uid)
+            elif route:
+                log("  авторазбор: uid=%s -> «%s»%s" % (uid, (trash if route == "__TRASH__" else route), " (удалено)" if route == "__TRASH__" else ""))
+                to_route.append((uid, route))
 
         if dry_run:
             purge_ephemeral(cfg, mail, now_utc, dry_run=True)
+            purge_spam_folder(cfg, mail, dry_run=True)
             return
 
         con.commit()
@@ -1203,6 +1406,18 @@ def cmd_run(cfg, dry_run=False):
                     log("в «%s» перенесено: %d" % (folder, len(f_uids)))
                 else:
                     log("не удалось перенести в «%s»: %d" % (folder, len(f_uids)))
+            con.commit()
+        if to_route:
+            by_dest = {}
+            for ruid, rdest in to_route:
+                by_dest.setdefault(rdest, []).append(ruid)
+            for rdest, ruids in by_dest.items():
+                target = trash if rdest == "__TRASH__" else rdest
+                ok = (True if target == trash else ensure_folder(mail, target)) and imap_move(mail, ruids, target)
+                if ok:
+                    log("авторазбор: в «%s» перенесено %d%s" % (target, len(ruids), " (удалено)" if rdest == "__TRASH__" else ""))
+                else:
+                    log("авторазбор: НЕ удалось перенести %d в «%s»" % (len(ruids), target))
             con.commit()
 
         sent = deliver_pending_alerts(cfg, con)
@@ -1228,6 +1443,7 @@ def cmd_run(cfg, dry_run=False):
 
         run_cleanup(cfg, con, mail, dry_run=False)
         purge_ephemeral(cfg, mail, datetime.now(timezone.utc))
+        purge_spam_folder(cfg, mail)
     finally:
         client.close()
         if con is not None:
